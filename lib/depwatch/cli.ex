@@ -98,7 +98,11 @@ defmodule Depwatch.CLI do
   end
 
   defp run(%{paths: paths, format: format, output: output}) do
-    report = paths |> Enum.map(&{&1, Depwatch.check(&1)}) |> Report.render(format)
+    report =
+      paths
+      |> Enum.map(&{&1, Depwatch.check_languages(&1), Depwatch.check(&1)})
+      |> Report.render(format)
+
     IO.write(report)
     if output, do: File.write!(output, report)
   end

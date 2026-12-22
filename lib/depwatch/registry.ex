@@ -41,6 +41,18 @@ defmodule Depwatch.Registry do
 
   def latest(:git, _name, _get), do: {:error, "only GitHub git dependencies are supported"}
 
+  @doc """
+  The releases of a language from endoflife.date, newest first:
+  `{:ok, [%{"name" => "1.18", "latest" => %{"name" => "1.18.6"}, ...}]}`.
+  """
+  def releases(name, get \\ &get/1) do
+    case get.("https://endoflife.date/api/v1/products/#{encode(name)}/") do
+      {:ok, %{"result" => %{"releases" => [_ | _] = releases}}} -> {:ok, releases}
+      {:ok, _} -> {:error, "no releases"}
+      error -> error
+    end
+  end
+
   defp found(nil), do: {:error, "no stable version"}
   defp found(version), do: {:ok, version}
 
