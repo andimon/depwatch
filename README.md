@@ -42,3 +42,7 @@ mix run site/build.exs    # rebuild the guide in docs/
 ```
 
 The guide's examples are read by depwatch itself, and CI fails when `docs/` is out of date. Its look comes from [wikidoc](https://github.com/andimon/wikidoc): change it there.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
