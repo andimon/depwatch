@@ -1,0 +1,4 @@
+/_build/
+/tmp/
+/depwatch
+erl_crash.dump

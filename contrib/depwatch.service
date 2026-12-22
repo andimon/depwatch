@@ -1,0 +1,13 @@
+[Unit]
+Description=Check project dependencies for updates
+
+[Service]
+# Edit the project paths at the end of this line.
+ExecStart=%h/.local/bin/depwatch watch --output %h/.local/state/depwatch/report.md %h/Development/my-project
+# For asdf installs. Set the Erlang version that built depwatch.
+Environment=PATH=%h/.local/bin:%h/.asdf/shims:/usr/local/bin:/usr/bin:/bin
+Environment=ASDF_ERLANG_VERSION=29.2.1
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
