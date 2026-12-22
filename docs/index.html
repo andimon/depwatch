@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>depwatch - report outdated dependencies</title>
-  <meta name="description" content="depwatch lists the direct dependencies of Elixir, Node.js, Python, Rust and Go projects and says which are outdated, once or on a schedule.">
+  <meta name="description" content="depwatch lists the direct dependencies of your projects and says which are outdated, once or on a schedule.">
   <link rel="stylesheet" href="https://andimon.github.io/wikidoc/wiki.css">
 </head>
 <body class="wiki">
-<div class="topbar"><a href="./" class="brand">depwatch</a><nav><a href="#installation">Installation</a><a href="#usage">Usage</a><a href="#ecosystems">Ecosystems</a><a href="https://github.com/andimon/depwatch">GitHub</a></nav></div>
+<div class="topbar"><a href="./" class="brand">depwatch</a><nav><a href="#installation">Installation</a><a href="#usage">Usage</a><a href="#ecosystems">Ecosystems</a><a href="#contributing">Contributing</a><a href="https://github.com/andimon/depwatch">GitHub</a></nav></div>
 <main class="doc">
 <h1>depwatch</h1>
 <p class="sub">From the depwatch documentation</p>
@@ -17,7 +17,7 @@
   <li><a href="https://wiki.archlinux.org/title/Systemd/User">systemd user services</a></li>
   <li><a href="https://semver.org">Semantic Versioning</a></li>
 </ul></div>
-<p><strong>depwatch</strong> is a command that lists the direct dependencies of your projects and says which are outdated, once or on a schedule. It reads Elixir, Node.js, Python, Rust and Go projects, and writes one report for all of them, in Markdown or JSON.</p>
+<p><strong>depwatch</strong> is a command that lists the direct dependencies of your projects and says which are outdated, once or on a schedule. It reads projects written in several languages (<a href="#ecosystems">see the list</a>) and writes one report for all of them, in Markdown or JSON. Support for more can be <a href="#contributing">added</a>.</p>
 <p>Project files are only read, never run or changed, so it is safe to point it at code you do not trust. It has no third-party dependencies of its own.</p>
 
 <div class="toc"><strong>Contents</strong><ol>
@@ -41,8 +41,12 @@
   <li><a href="#background"><span class="num">5</span> Running in the background</a></li>
   <li><a href="#limits"><span class="num">6</span> Limits</a></li>
   <li><a href="#development"><span class="num">7</span> Development</a></li>
-  <li><a href="#troubleshooting"><span class="num">8</span> Troubleshooting</a></li>
-  <li><a href="#see-also"><span class="num">9</span> See also</a></li>
+  <li><a href="#contributing"><span class="num">8</span> Contributing</a><ol>
+    <li><a href="#new-module"><span class="num">8.1</span> Read the project</a></li>
+    <li><a href="#new-registry"><span class="num">8.2</span> Ask the registry</a></li>
+    <li><a href="#new-finish"><span class="num">8.3</span> Test and document it</a></li></ol></li>
+  <li><a href="#troubleshooting"><span class="num">9</span> Troubleshooting</a></li>
+  <li><a href="#see-also"><span class="num">10</span> See also</a></li>
 </ol></div>
 
 <h2 id="installation"><span class="num">1</span> Installation</h2>
@@ -94,6 +98,16 @@ Options:
 <p>The token is only ever sent to <code>api.github.com</code>.</p>
 
 <h2 id="ecosystems"><span class="num">3</span> Ecosystems</h2>
+<p>depwatch supports these kinds of project. To add another, see <a href="#contributing">Contributing</a>.</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Ecosystem</th><th>Reads</th><th>Latest version from</th></tr>
+<tr><td><a href="#elixir">Elixir</a></td><td><code>mix.exs</code>, <code>mix.lock</code></td><td>hex.pm, and GitHub releases</td></tr>
+<tr><td><a href="#node">Node.js</a></td><td><code>package.json</code>, <code>package-lock.json</code></td><td>npm</td></tr>
+<tr><td><a href="#python">Python</a></td><td><code>pyproject.toml</code>, <code>requirements.txt</code>, <code>uv.lock</code>, <code>poetry.lock</code></td><td>PyPI</td></tr>
+<tr><td><a href="#rust">Rust</a></td><td><code>Cargo.toml</code>, <code>Cargo.lock</code></td><td>crates.io</td></tr>
+<tr><td><a href="#go">Go</a></td><td><code>go.mod</code></td><td>the Go module proxy</td></tr>
+</table></div>
+
 <p>Each example below shows a project's files and what depwatch itself reads from them. The exact version comes from the lockfile; without one, it is the version written in the manifest.</p>
 <h3 id="elixir"><span class="num">3.1</span> Elixir</h3>
 <p>Reads every <code>deps</code> list in <code>mix.exs</code>, with exact versions from <code>mix.lock</code>. Latest versions come from <a href="https://hex.pm">hex.pm</a>. A dependency from GitHub is compared by its <code>tag</code> with the repository's latest release. <code>path</code> and umbrella dependencies are left out, and a <code>git</code> dependency from anywhere but GitHub is listed as <em>check failed</em>.</p>
@@ -296,26 +310,116 @@ $ mix format --check-formatted
 $ mix compile --warnings-as-errors
 $ mix test
 $ mix run site/build.exs   # rebuilds this page in docs/</code></pre>
-<p>An ecosystem is a module in <a href="https://github.com/andimon/depwatch/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with two functions: <code>manifest/0</code>, the file or files that mark a project, and <code>dependencies/1</code>, which reads them from a folder. To add one, write the module, add it to the list in <code>lib/depwatch.ex</code>, and teach <code>Depwatch.Registry</code> to ask its registry.</p>
-<div class="box warning"><strong>Warning:</strong> Manifests are untrusted input. Parse them as text or data; never evaluate them, and never turn their contents into atoms.</div>
 
-<h2 id="troubleshooting"><span class="num">8</span> Troubleshooting</h2>
-<h3 id="http-403"><span class="num">8.1</span> check failed: HTTP 403 or HTTP 429</h3>
+<h2 id="contributing"><span class="num">8</span> Contributing</h2>
+<p>Fixes and support for more kinds of project are welcome, as a pull request on <a href="https://github.com/andimon/depwatch">GitHub</a>. For a problem or an idea, open an <a href="https://github.com/andimon/depwatch/issues">issue</a>.</p>
+<p>Supporting another kind of project takes two things: a module that reads its files, and a function that asks its registry for the latest version. The report, the schedule and the version comparison then work without changes. The example below adds PHP, which depwatch does not support yet.</p>
+<div class="box warning"><strong>Warning:</strong> Project files are untrusted input. Parse them as text or data: never run or evaluate them, and never turn their contents into atoms.</div>
+
+<h3 id="new-module"><span class="num">8.1</span> Read the project</h3>
+<p>Add a module in <a href="https://github.com/andimon/depwatch/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with two functions:</p>
+<ul>
+  <li><code>manifest/0</code> returns the name of the file that marks such a project, or a list of names.</li>
+  <li><code>dependencies/1</code> gets a folder that has that file, and returns a <code>Depwatch.Dependency</code> for each direct dependency, with its <code>name</code>, <code>source</code>, <code>current</code> version and <code>manifest</code>. Leave out what the registry cannot answer for, such as local paths. Take the exact version from the lockfile if there is one; <code>nil</code> means it is not known.</li>
+</ul>
+<p class="file">lib/depwatch/ecosystem/php.ex</p>
+<pre><code>defmodule Depwatch.Ecosystem.Php do
+  @moduledoc &quot;Reads `composer.json`, with exact versions from `composer.lock`.&quot;
+  alias Depwatch.Dependency
+
+  def manifest, do: &quot;composer.json&quot;
+
+  def dependencies(dir) do
+    package = dir |&gt; Path.join(manifest()) |&gt; File.read!() |&gt; JSON.decode!()
+    lock = read_lock(Path.join(dir, &quot;composer.lock&quot;))
+
+    for section &lt;- [&quot;require&quot;, &quot;require-dev&quot;],
+        {name, spec} &lt;- Map.get(package, section, %{}),
+        # Skips &quot;php&quot; and &quot;ext-json&quot;: packages are always &quot;vendor/name&quot;.
+        String.contains?(name, &quot;/&quot;) do
+      %Dependency{
+        name: name,
+        source: :packagist,
+        current: lock[name] || base(spec),
+        manifest: manifest()
+      }
+    end
+  end
+
+  defp read_lock(path) do
+    case File.read(path) do
+      {:ok, source} -&gt;
+        lock = JSON.decode!(source)
+
+        for section &lt;- [&quot;packages&quot;, &quot;packages-dev&quot;],
+            %{&quot;name&quot; =&gt; name, &quot;version&quot; =&gt; version} &lt;- Map.get(lock, section, []),
+            into: %{},
+            do: {name, version}
+
+      {:error, _} -&gt;
+        %{}
+    end
+  end
+
+  defp base(spec) do
+    case Regex.run(~r/\d+(\.\d+)*/, spec) do
+      [version | _] -&gt; version
+      nil -&gt; nil
+    end
+  end
+end</code></pre>
+<p>Then add the module to <code>@ecosystems</code> in <a href="https://github.com/andimon/depwatch/blob/main/lib/depwatch.ex"><code>lib/depwatch.ex</code></a>. If its tools download packages into the project folder, add that folder to <code>@skip</code> there too. For this project:</p>
+<p class="file">composer.json</p>
+<pre><code>{
+  &quot;require&quot;: { &quot;php&quot;: &quot;&gt;=8.2&quot;, &quot;monolog/monolog&quot;: &quot;^3.0&quot; },
+  &quot;require-dev&quot;: { &quot;phpunit/phpunit&quot;: &quot;^11.0&quot; }
+}</code></pre>
+<p class="file">composer.lock</p>
+<pre><code>{
+  &quot;packages&quot;: [{ &quot;name&quot;: &quot;monolog/monolog&quot;, &quot;version&quot;: &quot;3.5.0&quot; }]
+}</code></pre>
+<p>the module reads:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Declared in</th></tr>
+<tr><td><code>monolog/monolog</code></td><td>3.5.0</td><td>composer.json</td></tr>
+<tr><td><code>phpunit/phpunit</code></td><td>11.0</td><td>composer.json</td></tr>
+</table></div>
+
+
+<h3 id="new-registry"><span class="num">8.2</span> Ask the registry</h3>
+<p>Add a <code>latest/3</code> clause for the new <code>source</code> to <a href="https://github.com/andimon/depwatch/blob/main/lib/depwatch/registry.ex"><code>lib/depwatch/registry.ex</code></a>, next to the others. <code>get</code> fetches an address and decodes its JSON; <code>found/1</code> handles a missing version. Return the latest <em>stable</em> version:</p>
+<p class="file">lib/depwatch/registry.ex</p>
+<pre><code>def latest(:packagist, name, get) do
+  with {:ok, body} &lt;- get.(&quot;https://repo.packagist.org/p2/#{name}.json&quot;),
+       do: found(get_in(body, [&quot;packages&quot;, name, Access.at(0), &quot;version&quot;]))
+end</code></pre>
+<p>If the registry is one depwatch already asks, use its <code>source</code> and skip this step.</p>
+
+<h3 id="new-finish"><span class="num">8.3</span> Test and document it</h3>
+<ol>
+  <li>Add a test to <a href="https://github.com/andimon/depwatch/blob/main/test/depwatch_test.exs"><code>test/depwatch_test.exs</code></a> that writes a small project and checks what is read from it, like the ones there. Tests do not go online.</li>
+  <li>Try it on a real project: <code>mix escript.build &amp;&amp; ./depwatch check ~/code/app</code>.</li>
+  <li>Add an example to <code>examples</code> and a row to <code>overview</code> in <a href="https://github.com/andimon/depwatch/blob/main/site/build.exs"><code>site/build.exs</code></a>, and run it to rebuild this page.</li>
+  <li>Run the checks under <a href="#development">Development</a> and open a pull request.</li>
+</ol>
+
+<h2 id="troubleshooting"><span class="num">9</span> Troubleshooting</h2>
+<h3 id="http-403"><span class="num">9.1</span> check failed: HTTP 403 or HTTP 429</h3>
 <p>For a dependency from GitHub, this is usually the limit on anonymous requests. Set a <a href="#github-token">GitHub token</a>.</p>
-<h3 id="http-404"><span class="num">8.2</span> check failed: HTTP 404</h3>
+<h3 id="http-404"><span class="num">9.2</span> check failed: HTTP 404</h3>
 <p>The registry does not know the package: it is private, or its name is wrong. For a dependency from GitHub, the repository may be private or have tags but no releases.</p>
-<h3 id="http-301"><span class="num">8.3</span> check failed: HTTP 301</h3>
+<h3 id="http-301"><span class="num">9.3</span> check failed: HTTP 301</h3>
 <p>The package or repository was renamed. depwatch does not follow redirects: use the new name in the manifest.</p>
-<h3 id="could-not-read"><span class="num">8.4</span> could not read a folder</h3>
+<h3 id="could-not-read"><span class="num">9.4</span> could not read a folder</h3>
 <p>A manifest or lockfile in that folder is not valid. The message goes to standard error, and the rest of the report is not affected.</p>
 
-<h2 id="see-also"><span class="num">9</span> See also</h2>
+<h2 id="see-also"><span class="num">10</span> See also</h2>
 <ul>
   <li><a href="https://github.com/andimon/depwatch">Source code</a> on GitHub</li>
   <li><a href="https://hexdocs.pm/hex/Mix.Tasks.Hex.Outdated.html">mix hex.outdated</a> and <a href="https://docs.npmjs.com/cli/commands/npm-outdated">npm outdated</a>, the package managers' own checks</li>
   <li><a href="https://docs.github.com/en/code-security/dependabot">Dependabot</a>, which opens pull requests for updates</li>
 </ul>
 </main>
-<footer class="foot">This page is generated by <a href="https://github.com/andimon/depwatch/blob/main/site/build.exs"><code>site/build.exs</code></a>.</footer>
+<footer class="foot">depwatch is released under the <a href="https://github.com/andimon/depwatch/blob/main/LICENSE">MIT license</a>. This page is generated by <a href="https://github.com/andimon/depwatch/blob/main/site/build.exs"><code>site/build.exs</code></a>.</footer>
 </body>
 </html>

@@ -6,8 +6,8 @@ Lists the direct dependencies of your projects and says which are outdated, once
 
 ## Features
 
-- Reads Elixir, Node.js, Python, Rust and Go projects, up to three folders deep, with exact versions from their lockfiles.
-- Asks hex.pm, npm, PyPI, crates.io, the Go module proxy and GitHub releases for the latest versions.
+- Reads projects in several languages ([see the list](https://andimon.github.io/depwatch/#ecosystems)), up to three folders deep, with exact versions from their lockfiles.
+- Asks each language's public registry for the latest versions.
 - Checks once, or keeps checking after every interval.
 - Reports in Markdown or JSON, on screen and to a file.
 - Only reads project files, never runs them, and has no third-party dependencies.
@@ -29,6 +29,7 @@ depwatch watch -i 12h -o report.md ~/code/app
 ## Documentation
 
 - [Guide](https://andimon.github.io/depwatch/): options, what is read in each ecosystem, the report, limits and troubleshooting. Its source is [site/build.exs](site/build.exs).
+- [Contributing](https://andimon.github.io/depwatch/#contributing): how to add support for another kind of project, with a worked example.
 - [contrib/depwatch.service](contrib/depwatch.service): a systemd user service that keeps `watch` running ([how](https://andimon.github.io/depwatch/#background)).
 
 ## Development
@@ -41,3 +42,7 @@ mix run site/build.exs    # rebuild the guide in docs/
 ```
 
 The guide's examples are read by depwatch itself, and CI fails when `docs/` is out of date. Its look comes from [wikidoc](https://github.com/andimon/wikidoc): change it there.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

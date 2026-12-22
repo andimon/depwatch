@@ -120,6 +120,121 @@ defmodule Depwatch.Site do
     ]
   end
 
+  # The list of ecosystems: a row for every example above.
+  defp overview do
+    about = %{
+      "elixir" => {~w(mix.exs mix.lock), "hex.pm, and GitHub releases"},
+      "node" => {~w(package.json package-lock.json), "npm"},
+      "python" => {~w(pyproject.toml requirements.txt uv.lock poetry.lock), "PyPI"},
+      "rust" => {~w(Cargo.toml Cargo.lock), "crates.io"},
+      "go" => {~w(go.mod), "the Go module proxy"}
+    }
+
+    for {anchor, title, _, _} <- examples() do
+      {files, registry} = Map.fetch!(about, anchor)
+      files = Enum.map_join(files, ", ", &"<code>#{&1}</code>")
+      [~s(<a href="##{anchor}">#{title}</a>), files, registry]
+    end
+  end
+
+  # The worked example of the Contributing section: PHP, which depwatch does not
+  # support. Both parts are compiled and run by php_rows/0 and check_php_registry/0.
+  @php_module ~S'''
+  defmodule Depwatch.Ecosystem.Php do
+    @moduledoc "Reads `composer.json`, with exact versions from `composer.lock`."
+    alias Depwatch.Dependency
+
+    def manifest, do: "composer.json"
+
+    def dependencies(dir) do
+      package = dir |> Path.join(manifest()) |> File.read!() |> JSON.decode!()
+      lock = read_lock(Path.join(dir, "composer.lock"))
+
+      for section <- ["require", "require-dev"],
+          {name, spec} <- Map.get(package, section, %{}),
+          # Skips "php" and "ext-json": packages are always "vendor/name".
+          String.contains?(name, "/") do
+        %Dependency{
+          name: name,
+          source: :packagist,
+          current: lock[name] || base(spec),
+          manifest: manifest()
+        }
+      end
+    end
+
+    defp read_lock(path) do
+      case File.read(path) do
+        {:ok, source} ->
+          lock = JSON.decode!(source)
+
+          for section <- ["packages", "packages-dev"],
+              %{"name" => name, "version" => version} <- Map.get(lock, section, []),
+              into: %{},
+              do: {name, version}
+
+        {:error, _} ->
+          %{}
+      end
+    end
+
+    defp base(spec) do
+      case Regex.run(~r/\d+(\.\d+)*/, spec) do
+        [version | _] -> version
+        nil -> nil
+      end
+    end
+  end
+  '''
+
+  @php_registry ~S'''
+  def latest(:packagist, name, get) do
+    with {:ok, body} <- get.("https://repo.packagist.org/p2/#{name}.json"),
+         do: found(get_in(body, ["packages", name, Access.at(0), "version"]))
+  end
+  '''
+
+  @php_files [
+    {"composer.json",
+     """
+     {
+       "require": { "php": ">=8.2", "monolog/monolog": "^3.0" },
+       "require-dev": { "phpunit/phpunit": "^11.0" }
+     }
+     """},
+    {"composer.lock",
+     """
+     {
+       "packages": [{ "name": "monolog/monolog", "version": "3.5.0" }]
+     }
+     """}
+  ]
+
+  defp php_rows do
+    [{module, _}] = Code.compile_string(@php_module)
+
+    for d <- in_project(@php_files, &module.dependencies/1),
+        do: ["<code>#{esc(d.name)}</code>", esc(d.current), esc(d.manifest)]
+  end
+
+  # Fails the build when the registry example stops working.
+  defp check_php_registry do
+    [{module, _}] =
+      Code.compile_string("""
+      defmodule Depwatch.Site.PhpRegistry do
+        #{@php_registry}
+        defp found(nil), do: {:error, "no stable version"}
+        defp found(version), do: {:ok, version}
+      end
+      """)
+
+    get = fn "https://repo.packagist.org/p2/a/b.json" ->
+      {:ok, %{"packages" => %{"a/b" => [%{"version" => "2.0.0"}, %{"version" => "1.0.0"}]}}}
+    end
+
+    {:ok, "2.0.0"} = module.latest(:packagist, "a/b", get)
+  end
+
   # Stands in for the registries: only the report example uses these.
   defp latest(:github, "saadeghi/daisyui"), do: {:ok, "v5.5.20"}
   defp latest(:hex, "jason"), do: {:ok, "1.4.4"}
@@ -274,11 +389,11 @@ defmodule Depwatch.Site do
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>depwatch - report outdated dependencies</title>
-      <meta name="description" content="depwatch lists the direct dependencies of Elixir, Node.js, Python, Rust and Go projects and says which are outdated, once or on a schedule.">
+      <meta name="description" content="depwatch lists the direct dependencies of your projects and says which are outdated, once or on a schedule.">
       <link rel="stylesheet" href="#{@style}">
     </head>
     <body class="wiki">
-    <div class="topbar"><a href="./" class="brand">depwatch</a><nav><a href="#installation">Installation</a><a href="#usage">Usage</a><a href="#ecosystems">Ecosystems</a><a href="#{@repo}">GitHub</a></nav></div>
+    <div class="topbar"><a href="./" class="brand">depwatch</a><nav><a href="#installation">Installation</a><a href="#usage">Usage</a><a href="#ecosystems">Ecosystems</a><a href="#contributing">Contributing</a><a href="#{@repo}">GitHub</a></nav></div>
     <main class="doc">
     <h1>depwatch</h1>
     <p class="sub">From the depwatch documentation</p>
@@ -287,7 +402,7 @@ defmodule Depwatch.Site do
       <li><a href="https://wiki.archlinux.org/title/Systemd/User">systemd user services</a></li>
       <li><a href="https://semver.org">Semantic Versioning</a></li>
     </ul></div>
-    <p><strong>depwatch</strong> is a command that lists the direct dependencies of your projects and says which are outdated, once or on a schedule. It reads Elixir, Node.js, Python, Rust and Go projects, and writes one report for all of them, in Markdown or JSON.</p>
+    <p><strong>depwatch</strong> is a command that lists the direct dependencies of your projects and says which are outdated, once or on a schedule. It reads projects written in several languages (<a href="#ecosystems">see the list</a>) and writes one report for all of them, in Markdown or JSON. Support for more can be <a href="#contributing">added</a>.</p>
     <p>Project files are only read, never run or changed, so it is safe to point it at code you do not trust. It has no third-party dependencies of its own.</p>
 
     <div class="toc"><strong>Contents</strong><ol>
@@ -307,8 +422,12 @@ defmodule Depwatch.Site do
       <li><a href="#background"><span class="num">5</span> Running in the background</a></li>
       <li><a href="#limits"><span class="num">6</span> Limits</a></li>
       <li><a href="#development"><span class="num">7</span> Development</a></li>
-      <li><a href="#troubleshooting"><span class="num">8</span> Troubleshooting</a></li>
-      <li><a href="#see-also"><span class="num">9</span> See also</a></li>
+      <li><a href="#contributing"><span class="num">8</span> Contributing</a><ol>
+        <li><a href="#new-module"><span class="num">8.1</span> Read the project</a></li>
+        <li><a href="#new-registry"><span class="num">8.2</span> Ask the registry</a></li>
+        <li><a href="#new-finish"><span class="num">8.3</span> Test and document it</a></li></ol></li>
+      <li><a href="#troubleshooting"><span class="num">9</span> Troubleshooting</a></li>
+      <li><a href="#see-also"><span class="num">10</span> See also</a></li>
     </ol></div>
 
     <h2 id="installation"><span class="num">1</span> Installation</h2>
@@ -339,6 +458,8 @@ defmodule Depwatch.Site do
     <p>The token is only ever sent to <code>api.github.com</code>.</p>
 
     <h2 id="ecosystems"><span class="num">3</span> Ecosystems</h2>
+    <p>depwatch supports these kinds of project. To add another, see <a href="#contributing">Contributing</a>.</p>
+    #{table(["Ecosystem", "Reads", "Latest version from"], overview())}
     <p>Each example below shows a project's files and what depwatch itself reads from them. The exact version comes from the lockfile; without one, it is the version written in the manifest.</p>
     #{Enum.map_join(examples, "\n", fn {e, n} -> example(e, n) end)}
 
@@ -379,27 +500,55 @@ defmodule Depwatch.Site do
 
     <h2 id="development"><span class="num">7</span> Development</h2>
     #{code("$ git clone #{@repo}.git\n$ cd depwatch\n$ mix format --check-formatted\n$ mix compile --warnings-as-errors\n$ mix test\n$ mix run site/build.exs   # rebuilds this page in docs/")}
-    <p>An ecosystem is a module in <a href="#{@repo}/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with two functions: <code>manifest/0</code>, the file or files that mark a project, and <code>dependencies/1</code>, which reads them from a folder. To add one, write the module, add it to the list in <code>lib/depwatch.ex</code>, and teach <code>Depwatch.Registry</code> to ask its registry.</p>
-    #{note("Warning", "Manifests are untrusted input. Parse them as text or data; never evaluate them, and never turn their contents into atoms.")}
 
-    <h2 id="troubleshooting"><span class="num">8</span> Troubleshooting</h2>
-    <h3 id="http-403"><span class="num">8.1</span> check failed: HTTP 403 or HTTP 429</h3>
+    <h2 id="contributing"><span class="num">8</span> Contributing</h2>
+    <p>Fixes and support for more kinds of project are welcome, as a pull request on <a href="#{@repo}">GitHub</a>. For a problem or an idea, open an <a href="#{@repo}/issues">issue</a>.</p>
+    <p>Supporting another kind of project takes two things: a module that reads its files, and a function that asks its registry for the latest version. The report, the schedule and the version comparison then work without changes. The example below adds PHP, which depwatch does not support yet.</p>
+    #{note("Warning", "Project files are untrusted input. Parse them as text or data: never run or evaluate them, and never turn their contents into atoms.")}
+
+    <h3 id="new-module"><span class="num">8.1</span> Read the project</h3>
+    <p>Add a module in <a href="#{@repo}/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with two functions:</p>
+    <ul>
+      <li><code>manifest/0</code> returns the name of the file that marks such a project, or a list of names.</li>
+      <li><code>dependencies/1</code> gets a folder that has that file, and returns a <code>Depwatch.Dependency</code> for each direct dependency, with its <code>name</code>, <code>source</code>, <code>current</code> version and <code>manifest</code>. Leave out what the registry cannot answer for, such as local paths. Take the exact version from the lockfile if there is one; <code>nil</code> means it is not known.</li>
+    </ul>
+    #{file("lib/depwatch/ecosystem/php.ex", @php_module)}
+    <p>Then add the module to <code>@ecosystems</code> in <a href="#{@repo}/blob/main/lib/depwatch.ex"><code>lib/depwatch.ex</code></a>. If its tools download packages into the project folder, add that folder to <code>@skip</code> there too. For this project:</p>
+    #{Enum.map_join(@php_files, "\n", fn {name, content} -> file(name, content) end)}
+    <p>the module reads:</p>
+    #{table(["Dependency", "Current", "Declared in"], php_rows())}
+
+    <h3 id="new-registry"><span class="num">8.2</span> Ask the registry</h3>
+    <p>Add a <code>latest/3</code> clause for the new <code>source</code> to <a href="#{@repo}/blob/main/lib/depwatch/registry.ex"><code>lib/depwatch/registry.ex</code></a>, next to the others. <code>get</code> fetches an address and decodes its JSON; <code>found/1</code> handles a missing version. Return the latest <em>stable</em> version:</p>
+    #{file("lib/depwatch/registry.ex", @php_registry)}
+    <p>If the registry is one depwatch already asks, use its <code>source</code> and skip this step.</p>
+
+    <h3 id="new-finish"><span class="num">8.3</span> Test and document it</h3>
+    <ol>
+      <li>Add a test to <a href="#{@repo}/blob/main/test/depwatch_test.exs"><code>test/depwatch_test.exs</code></a> that writes a small project and checks what is read from it, like the ones there. Tests do not go online.</li>
+      <li>Try it on a real project: <code>mix escript.build &amp;&amp; ./depwatch check ~/code/app</code>.</li>
+      <li>Add an example to <code>examples</code> and a row to <code>overview</code> in <a href="#{@repo}/blob/main/site/build.exs"><code>site/build.exs</code></a>, and run it to rebuild this page.</li>
+      <li>Run the checks under <a href="#development">Development</a> and open a pull request.</li>
+    </ol>
+
+    <h2 id="troubleshooting"><span class="num">9</span> Troubleshooting</h2>
+    <h3 id="http-403"><span class="num">9.1</span> check failed: HTTP 403 or HTTP 429</h3>
     <p>For a dependency from GitHub, this is usually the limit on anonymous requests. Set a <a href="#github-token">GitHub token</a>.</p>
-    <h3 id="http-404"><span class="num">8.2</span> check failed: HTTP 404</h3>
+    <h3 id="http-404"><span class="num">9.2</span> check failed: HTTP 404</h3>
     <p>The registry does not know the package: it is private, or its name is wrong. For a dependency from GitHub, the repository may be private or have tags but no releases.</p>
-    <h3 id="http-301"><span class="num">8.3</span> check failed: HTTP 301</h3>
+    <h3 id="http-301"><span class="num">9.3</span> check failed: HTTP 301</h3>
     <p>The package or repository was renamed. depwatch does not follow redirects: use the new name in the manifest.</p>
-    <h3 id="could-not-read"><span class="num">8.4</span> could not read a folder</h3>
+    <h3 id="could-not-read"><span class="num">9.4</span> could not read a folder</h3>
     <p>A manifest or lockfile in that folder is not valid. The message goes to standard error, and the rest of the report is not affected.</p>
 
-    <h2 id="see-also"><span class="num">9</span> See also</h2>
+    <h2 id="see-also"><span class="num">10</span> See also</h2>
     <ul>
       <li><a href="#{@repo}">Source code</a> on GitHub</li>
       <li><a href="https://hexdocs.pm/hex/Mix.Tasks.Hex.Outdated.html">mix hex.outdated</a> and <a href="https://docs.npmjs.com/cli/commands/npm-outdated">npm outdated</a>, the package managers' own checks</li>
       <li><a href="https://docs.github.com/en/code-security/dependabot">Dependabot</a>, which opens pull requests for updates</li>
     </ul>
     </main>
-    <footer class="foot">This page is generated by <a href="#{@repo}/blob/main/site/build.exs"><code>site/build.exs</code></a>.</footer>
+    <footer class="foot">depwatch is released under the <a href="#{@repo}/blob/main/LICENSE">MIT license</a>. This page is generated by <a href="#{@repo}/blob/main/site/build.exs"><code>site/build.exs</code></a>.</footer>
     </body>
     </html>
     """
@@ -408,6 +557,7 @@ defmodule Depwatch.Site do
   # ------------------------------------------------------------------ build
 
   def build do
+    check_php_registry()
     File.mkdir_p!(@out)
     File.write!(Path.join(@out, "index.html"), page())
     File.write!(Path.join(@out, ".nojekyll"), "")
