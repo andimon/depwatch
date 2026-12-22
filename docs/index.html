@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>depwatch - report outdated dependencies</title>
+  <meta name="description" content="depwatch lists the direct dependencies of Elixir, Node.js, Python, Rust and Go projects and says which are outdated, once or on a schedule.">
+  <link rel="stylesheet" href="https://andimon.github.io/wikidoc/wiki.css">
+</head>
+<body class="wiki">
+<div class="topbar"><a href="./" class="brand">depwatch</a><nav><a href="#installation">Installation</a><a href="#usage">Usage</a><a href="#ecosystems">Ecosystems</a><a href="https://github.com/andimon/depwatch">GitHub</a></nav></div>
+<main class="doc">
+<h1>depwatch</h1>
+<p class="sub">From the depwatch documentation</p>
+<div class="related"><strong>Related articles</strong><ul>
+  <li><a href="https://hexdocs.pm/mix/Mix.Tasks.Escript.Build.html">mix escript.build</a></li>
+  <li><a href="https://wiki.archlinux.org/title/Systemd/User">systemd user services</a></li>
+  <li><a href="https://semver.org">Semantic Versioning</a></li>
+</ul></div>
+<p><strong>depwatch</strong> is a command that lists the direct dependencies of your projects and says which are outdated, once or on a schedule. It reads Elixir, Node.js, Python, Rust and Go projects, and writes one report for all of them, in Markdown or JSON.</p>
+<p>Project files are only read, never run or changed, so it is safe to point it at code you do not trust. It has no third-party dependencies of its own.</p>
+
+<div class="toc"><strong>Contents</strong><ol>
+  <li><a href="#installation"><span class="num">1</span> Installation</a></li>
+  <li><a href="#usage"><span class="num">2</span> Usage</a><ol>
+    <li><a href="#check"><span class="num">2.1</span> Checking once</a></li>
+    <li><a href="#watch"><span class="num">2.2</span> Checking on a schedule</a></li>
+    <li><a href="#options"><span class="num">2.3</span> Options</a></li>
+    <li><a href="#github-token"><span class="num">2.4</span> GitHub token</a></li></ol></li>
+  <li><a href="#ecosystems"><span class="num">3</span> Ecosystems</a><ol>
+<li><a href="#elixir"><span class="num">3.1</span> Elixir</a></li>
+<li><a href="#node"><span class="num">3.2</span> Node.js</a></li>
+<li><a href="#python"><span class="num">3.3</span> Python</a></li>
+<li><a href="#rust"><span class="num">3.4</span> Rust</a></li>
+<li><a href="#go"><span class="num">3.5</span> Go</a></li>
+  </ol></li>
+  <li><a href="#report"><span class="num">4</span> Report</a><ol>
+    <li><a href="#markdown"><span class="num">4.1</span> Markdown</a></li>
+    <li><a href="#statuses"><span class="num">4.2</span> Statuses</a></li>
+    <li><a href="#json"><span class="num">4.3</span> JSON</a></li></ol></li>
+  <li><a href="#background"><span class="num">5</span> Running in the background</a></li>
+  <li><a href="#limits"><span class="num">6</span> Limits</a></li>
+  <li><a href="#development"><span class="num">7</span> Development</a></li>
+  <li><a href="#troubleshooting"><span class="num">8</span> Troubleshooting</a></li>
+  <li><a href="#see-also"><span class="num">9</span> See also</a></li>
+</ol></div>
+
+<h2 id="installation"><span class="num">1</span> Installation</h2>
+<p>depwatch needs Elixir 1.18 and Erlang/OTP 27, or newer. Build it from source and put it on your <code>PATH</code>:</p>
+<pre><code>$ git clone https://github.com/andimon/depwatch.git
+$ cd depwatch
+$ mix escript.build
+$ install -D -m 0755 depwatch ~/.local/bin/depwatch</code></pre>
+<div class="box note"><strong>Note:</strong> The built file needs Erlang to run: the version that built it, or a newer one.</div>
+
+<h2 id="usage"><span class="num">2</span> Usage</h2>
+<h3 id="check"><span class="num">2.1</span> Checking once</h3>
+<p>Give <code>check</code> one or more project folders, or none for the current one. The report is printed:</p>
+<pre><code>$ depwatch check ~/code/app ~/code/lib</code></pre>
+<p>Manifests are found in the folder and up to three folders below it, so a project with a frontend in <code>assets/</code> needs only one path. These folders are skipped: <code>deps</code>, <code>_build</code>, <code>node_modules</code>, <code>target</code>, <code>vendor</code>, <code>.git</code>, <code>.venv</code>, <code>venv</code>, <code>tmp</code>, and symbolic links.</p>
+<div class="box note"><strong>Note:</strong> <code>check</code> exits with 0 even when something is outdated. To make a script or CI job fail on it, read the <a href="#json">JSON report</a>.</div>
+
+<h3 id="watch"><span class="num">2.2</span> Checking on a schedule</h3>
+<p><code>watch</code> checks now, then again after every interval, until it is stopped. By default that is once a day:</p>
+<pre><code>$ depwatch watch ~/code/app
+$ depwatch watch --interval 12h --output report.md ~/code/app</code></pre>
+<p>A check that fails, for example because the disk is full, is reported and does not stop the next one. To keep it running after the terminal closes, see <a href="#background">Running in the background</a>.</p>
+
+<h3 id="options"><span class="num">2.3</span> Options</h3>
+<div class="scroll"><table class="wikitable">
+<tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>-i</code>, <code>--interval</code></td><td><code>1d</code></td><td>Time between checks in <code>watch</code>: a whole number of minutes (<code>30m</code>), hours (<code>12h</code>) or days (<code>7d</code>), at most <code>30d</code></td></tr>
+<tr><td><code>-o</code>, <code>--output</code></td><td>none</td><td>Also write the report to this file, replacing the last one. Its folder must exist.</td></tr>
+<tr><td><code>-f</code>, <code>--format</code></td><td><code>markdown</code></td><td><code>markdown</code> or <code>json</code></td></tr>
+<tr><td><code>-h</code>, <code>--help</code></td><td></td><td>Show the help</td></tr>
+</table></div>
+
+<p>The help, from <code>depwatch --help</code>:</p>
+<pre><code>Usage:
+  depwatch check [PATH ...]    check once
+  depwatch watch [PATH ...]    check now, then again after every interval
+
+PATH is a project folder (default: the current one).
+
+Options:
+  --interval, -i 1d    time between checks in watch mode: m, h or d (default: 1d, at most 30d)
+  --output, -o FILE    also write the report to FILE
+  --format, -f FORMAT  markdown (default) or json
+  --help, -h           show this help</code></pre>
+
+<h3 id="github-token"><span class="num">2.4</span> GitHub token</h3>
+<p>GitHub limits anonymous requests, which matters only for projects with many dependencies from GitHub. Set <code>GITHUB_TOKEN</code> to raise the limit:</p>
+<pre><code>$ GITHUB_TOKEN=$(gh auth token) depwatch check ~/code/app</code></pre>
+<p>The token is only ever sent to <code>api.github.com</code>.</p>
+
+<h2 id="ecosystems"><span class="num">3</span> Ecosystems</h2>
+<p>Each example below shows a project's files and what depwatch itself reads from them. The exact version comes from the lockfile; without one, it is the version written in the manifest.</p>
+<h3 id="elixir"><span class="num">3.1</span> Elixir</h3>
+<p>Reads every <code>deps</code> list in <code>mix.exs</code>, with exact versions from <code>mix.lock</code>. Latest versions come from <a href="https://hex.pm">hex.pm</a>. A dependency from GitHub is compared by its <code>tag</code> with the repository's latest release. <code>path</code> and umbrella dependencies are left out, and a <code>git</code> dependency from anywhere but GitHub is listed as <em>check failed</em>.</p>
+<p class="file">mix.exs</p>
+<pre><code>defp deps do
+  [
+    {:jason, &quot;~&gt; 1.4&quot;},
+    {:credo, &quot;~&gt; 1.7&quot;, only: [:dev, :test], runtime: false},
+    {:daisyui, github: &quot;saadeghi/daisyui&quot;, tag: &quot;v5.5.20&quot;, app: false},
+    {:shared, path: &quot;../shared&quot;}
+  ]
+end</code></pre>
+<p class="file">mix.lock</p>
+<pre><code>%{
+  &quot;jason&quot;: {:hex, :jason, &quot;1.4.1&quot;, &quot;...&quot;, [:mix], [], &quot;hexpm&quot;, &quot;...&quot;},
+}</code></pre>
+<p>depwatch reads:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Declared in</th></tr>
+<tr><td><code>jason</code></td><td>1.4.1</td><td>mix.exs</td></tr>
+<tr><td><code>credo</code></td><td>1.7</td><td>mix.exs</td></tr>
+<tr><td><code>saadeghi/daisyui</code></td><td>v5.5.20</td><td>mix.exs</td></tr>
+</table></div>
+
+
+<h3 id="node"><span class="num">3.2</span> Node.js</h3>
+<p>Reads <code>dependencies</code> and <code>devDependencies</code> in <code>package.json</code>, with exact versions from <code>package-lock.json</code>. Latest versions come from <a href="https://www.npmjs.com">npm</a>. <code>file:</code>, <code>workspace:</code>, git and alias entries are left out.</p>
+<p class="file">package.json</p>
+<pre><code>{
+  &quot;dependencies&quot;: { &quot;express&quot;: &quot;^4.18.0&quot;, &quot;shared&quot;: &quot;file:../shared&quot; },
+  &quot;devDependencies&quot;: { &quot;typescript&quot;: &quot;~5.4.0&quot; }
+}</code></pre>
+<p class="file">package-lock.json</p>
+<pre><code>{
+  &quot;packages&quot;: {
+    &quot;node_modules/express&quot;: { &quot;version&quot;: &quot;4.19.2&quot; }
+  }
+}</code></pre>
+<p>depwatch reads:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Declared in</th></tr>
+<tr><td><code>express</code></td><td>4.19.2</td><td>package.json</td></tr>
+<tr><td><code>typescript</code></td><td>5.4.0</td><td>package.json</td></tr>
+</table></div>
+
+
+<h3 id="python"><span class="num">3.3</span> Python</h3>
+<p>Reads the <code>dependencies</code> of <code>[project]</code> in <code>pyproject.toml</code>, and <code>requirements.txt</code>, with exact versions from <code>uv.lock</code> or <code>poetry.lock</code>. Latest versions come from <a href="https://pypi.org">PyPI</a>. Optional dependencies, dependency groups and the older <code>[tool.poetry.dependencies]</code> are not read.</p>
+<p class="file">pyproject.toml</p>
+<pre><code>[project]
+name = &quot;sample&quot;
+dependencies = [
+  &quot;uvicorn[standard]&gt;=0.30&quot;,
+  &quot;httpx&quot;,
+]</code></pre>
+<p class="file">uv.lock</p>
+<pre><code>[[package]]
+name = &quot;httpx&quot;
+version = &quot;0.27.0&quot;</code></pre>
+<p class="file">requirements.txt</p>
+<pre><code>Django==5.0.1</code></pre>
+<p>depwatch reads:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Declared in</th></tr>
+<tr><td><code>uvicorn</code></td><td>0.30</td><td>pyproject.toml</td></tr>
+<tr><td><code>httpx</code></td><td>0.27.0</td><td>pyproject.toml</td></tr>
+<tr><td><code>django</code></td><td>5.0.1</td><td>requirements.txt</td></tr>
+</table></div>
+
+
+<h3 id="rust"><span class="num">3.4</span> Rust</h3>
+<p>Reads the normal, dev, build and workspace dependencies in <code>Cargo.toml</code>, with exact versions from <code>Cargo.lock</code>. Latest versions come from <a href="https://crates.io">crates.io</a>. <code>path</code> and <code>git</code> dependencies are left out, and so are <code>workspace = true</code> entries: they are read where the workspace declares them.</p>
+<p class="file">Cargo.toml</p>
+<pre><code>[dependencies]
+serde = { version = &quot;1.0&quot;, features = [&quot;derive&quot;] }
+shared = { path = &quot;../shared&quot; }
+
+[dev-dependencies]
+tempfile = &quot;3.10&quot;</code></pre>
+<p class="file">Cargo.lock</p>
+<pre><code>[[package]]
+name = &quot;serde&quot;
+version = &quot;1.0.200&quot;</code></pre>
+<p>depwatch reads:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Declared in</th></tr>
+<tr><td><code>serde</code></td><td>1.0.200</td><td>Cargo.toml</td></tr>
+<tr><td><code>tempfile</code></td><td>3.10</td><td>Cargo.toml</td></tr>
+</table></div>
+
+
+<h3 id="go"><span class="num">3.5</span> Go</h3>
+<p>Reads the requirements in <code>go.mod</code>, without the ones marked <code>// indirect</code>. Latest versions come from the <a href="https://proxy.golang.org">Go module proxy</a>. In Go, a new major version is a new module path (<code>.../v2</code>), so depwatch only finds updates within the major version in use.</p>
+<p class="file">go.mod</p>
+<pre><code>module example.com/sample
+
+go 1.22
+
+require (
+	github.com/go-chi/chi/v5 v5.0.10
+	golang.org/x/sys v0.1.0 // indirect
+)</code></pre>
+<p>depwatch reads:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Declared in</th></tr>
+<tr><td><code>github.com/go-chi/chi/v5</code></td><td>v5.0.10</td><td>go.mod</td></tr>
+</table></div>
+
+
+
+<h2 id="report"><span class="num">4</span> Report</h2>
+<p>The report below is for the Elixir example above with the Node.js one in its <code>assets/</code> folder. The latest versions in it are made up.</p>
+<h3 id="markdown"><span class="num">4.1</span> Markdown</h3>
+<p>Every project gets a heading, a count and a table, with the outdated dependencies first:</p>
+<pre><code># Dependency report
+
+Checked at 2026-01-05T08:00:00Z
+
+## /home/me/code/shop
+
+3 of 5 outdated.
+
+| Dependency | Current | Latest | Status | Declared in |
+|---|---|---|---|---|
+| express | 4.19.2 | 5.1.0 | major update | assets/package.json |
+| credo | 1.7 | 1.8.0 | minor update | mix.exs |
+| jason | 1.4.1 | 1.4.4 | patch update | mix.exs |
+| typescript | 5.4.0 | ? | check failed: HTTP 503 | assets/package.json |
+| saadeghi/daisyui | v5.5.20 | v5.5.20 | up to date | mix.exs |</code></pre>
+<p>Where Markdown is rendered, the table looks like this:</p>
+<div class="scroll"><table class="wikitable">
+<tr><th>Dependency</th><th>Current</th><th>Latest</th><th>Status</th><th>Declared in</th></tr>
+<tr><td>express</td><td>4.19.2</td><td>5.1.0</td><td>major update</td><td>assets/package.json</td></tr>
+<tr><td>credo</td><td>1.7</td><td>1.8.0</td><td>minor update</td><td>mix.exs</td></tr>
+<tr><td>jason</td><td>1.4.1</td><td>1.4.4</td><td>patch update</td><td>mix.exs</td></tr>
+<tr><td>typescript</td><td>5.4.0</td><td>?</td><td>check failed: HTTP 503</td><td>assets/package.json</td></tr>
+<tr><td>saadeghi/daisyui</td><td>v5.5.20</td><td>v5.5.20</td><td>up to date</td><td>mix.exs</td></tr>
+</table></div>
+
+
+<h3 id="statuses"><span class="num">4.2</span> Statuses</h3>
+<div class="scroll"><table class="wikitable">
+<tr><th>Markdown</th><th>JSON</th><th>Meaning</th></tr>
+<tr><td>major update</td><td><code>major</code></td><td>The first number of the version changed: expect breaking changes</td></tr>
+<tr><td>minor update</td><td><code>minor</code></td><td>The second number changed</td></tr>
+<tr><td>patch update</td><td><code>patch</code></td><td>A later number changed, or a pre-release became final</td></tr>
+<tr><td>up to date</td><td><code>current</code></td><td>The current version is the latest one, or newer</td></tr>
+<tr><td>cannot compare</td><td><code>unknown</code></td><td>No version is known, such as <code>*</code> without a lockfile, or it does not start with a number</td></tr>
+<tr><td>check failed: <em>reason</em></td><td><code>error</code></td><td>The registry gave no answer; <code>error</code> holds the reason</td></tr>
+</table></div>
+
+
+<h3 id="json"><span class="num">4.3</span> JSON</h3>
+<p>With <code>--format json</code> the same report is one line of JSON. Here it is indented, with the first dependency only:</p>
+<pre><code>{
+  &quot;checked_at&quot;: &quot;2026-01-05T08:00:00Z&quot;,
+  &quot;projects&quot;: [
+    {
+      &quot;project&quot;: &quot;/home/me/code/shop&quot;,
+      &quot;dependencies&quot;: [
+        {
+          &quot;name&quot;: &quot;jason&quot;,
+          &quot;source&quot;: &quot;hex&quot;,
+          &quot;current&quot;: &quot;1.4.1&quot;,
+          &quot;latest&quot;: &quot;1.4.4&quot;,
+          &quot;manifest&quot;: &quot;mix.exs&quot;,
+          &quot;status&quot;: &quot;patch&quot;,
+          &quot;error&quot;: null
+        }
+      ]
+    }
+  ]
+}</code></pre>
+<p><code>source</code> is the registry asked: <code>hex</code>, <code>npm</code>, <code>pypi</code>, <code>crates</code>, <code>go</code>, <code>github</code>, or <code>git</code> for other git hosts. For example, to fail when there is a major update, with <a href="https://jqlang.org">jq</a>:</p>
+<pre><code>$ depwatch check --format json ~/code/app |
+    jq -e '[.projects[].dependencies[] | select(.status == &quot;major&quot;)] | length == 0'</code></pre>
+
+<h2 id="background"><span class="num">5</span> Running in the background</h2>
+<p><a href="https://github.com/andimon/depwatch/blob/main/contrib/depwatch.service"><code>contrib/depwatch.service</code></a> is a systemd user service that keeps <code>watch</code> running. Edit the project paths in it, and the Erlang version if you use asdf, then:</p>
+<pre><code>$ mkdir -p ~/.config/systemd/user ~/.local/state/depwatch
+$ cp contrib/depwatch.service ~/.config/systemd/user/
+$ systemctl --user enable --now depwatch</code></pre>
+<p>The report is written to <code>~/.local/state/depwatch/report.md</code>. To see what the service is doing:</p>
+<pre><code>$ systemctl --user status depwatch
+$ journalctl --user -u depwatch</code></pre>
+<div class="box tip"><strong>Tip:</strong> A user service starts when you log in and stops when you log out. To keep it running without a login, such as on a server, run <code>loginctl enable-linger</code>.</div>
+
+<h2 id="limits"><span class="num">6</span> Limits</h2>
+<ul>
+  <li>Only direct dependencies are listed, not the dependencies of dependencies.</li>
+  <li>Private registries are not supported.</li>
+  <li>Security advisories are not checked: up to date does not mean free of known vulnerabilities.</li>
+  <li>depwatch only reports. It never changes a project.</li>
+</ul>
+
+<h2 id="development"><span class="num">7</span> Development</h2>
+<pre><code>$ git clone https://github.com/andimon/depwatch.git
+$ cd depwatch
+$ mix format --check-formatted
+$ mix compile --warnings-as-errors
+$ mix test
+$ mix run site/build.exs   # rebuilds this page in docs/</code></pre>
+<p>An ecosystem is a module in <a href="https://github.com/andimon/depwatch/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with two functions: <code>manifest/0</code>, the file or files that mark a project, and <code>dependencies/1</code>, which reads them from a folder. To add one, write the module, add it to the list in <code>lib/depwatch.ex</code>, and teach <code>Depwatch.Registry</code> to ask its registry.</p>
+<div class="box warning"><strong>Warning:</strong> Manifests are untrusted input. Parse them as text or data; never evaluate them, and never turn their contents into atoms.</div>
+
+<h2 id="troubleshooting"><span class="num">8</span> Troubleshooting</h2>
+<h3 id="http-403"><span class="num">8.1</span> check failed: HTTP 403 or HTTP 429</h3>
+<p>For a dependency from GitHub, this is usually the limit on anonymous requests. Set a <a href="#github-token">GitHub token</a>.</p>
+<h3 id="http-404"><span class="num">8.2</span> check failed: HTTP 404</h3>
+<p>The registry does not know the package: it is private, or its name is wrong. For a dependency from GitHub, the repository may be private or have tags but no releases.</p>
+<h3 id="http-301"><span class="num">8.3</span> check failed: HTTP 301</h3>
+<p>The package or repository was renamed. depwatch does not follow redirects: use the new name in the manifest.</p>
+<h3 id="could-not-read"><span class="num">8.4</span> could not read a folder</h3>
+<p>A manifest or lockfile in that folder is not valid. The message goes to standard error, and the rest of the report is not affected.</p>
+
+<h2 id="see-also"><span class="num">9</span> See also</h2>
+<ul>
+  <li><a href="https://github.com/andimon/depwatch">Source code</a> on GitHub</li>
+  <li><a href="https://hexdocs.pm/hex/Mix.Tasks.Hex.Outdated.html">mix hex.outdated</a> and <a href="https://docs.npmjs.com/cli/commands/npm-outdated">npm outdated</a>, the package managers' own checks</li>
+  <li><a href="https://docs.github.com/en/code-security/dependabot">Dependabot</a>, which opens pull requests for updates</li>
+</ul>
+</main>
+<footer class="foot">This page is generated by <a href="https://github.com/andimon/depwatch/blob/main/site/build.exs"><code>site/build.exs</code></a>.</footer>
+</body>
+</html>
