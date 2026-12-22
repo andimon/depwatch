@@ -3,10 +3,14 @@ defmodule Depwatch.Ecosystem.Python do
   Reads `requirements.txt`, or `pyproject.toml` with exact versions from `uv.lock`
   or `poetry.lock`.
   """
-  alias Depwatch.{Dependency, Toml}
+  @behaviour Depwatch.Ecosystem
 
+  alias Depwatch.{Dependency, Language, Toml}
+
+  @impl true
   def manifest, do: ["pyproject.toml", "requirements.txt"]
 
+  @impl true
   def dependencies(dir) do
     lock =
       Map.merge(
@@ -24,6 +28,19 @@ defmodule Depwatch.Ecosystem.Python do
     |> Enum.map(fn {spec, file} -> dependency(spec, file, lock) end)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq_by(& &1.name)
+  end
+
+  @impl true
+  def languages(dir) do
+    pyproject = dir |> read("pyproject.toml") |> Toml.entries()
+
+    [
+      Language.find(dir, "python",
+        files: [".python-version"],
+        minimum: {"pyproject.toml", Toml.string(pyproject, "project", "requires-python")},
+        commands: [{"python3", ["--version"]}, {"python", ["--version"]}]
+      )
+    ]
   end
 
   defp read(dir, file) do

@@ -1,16 +1,17 @@
 # depwatch
 
-Lists the direct dependencies of your projects and says which are outdated, once or on a schedule.
+Lists the languages and direct dependencies of your projects and says which are outdated, once or on a schedule.
 
 **Guide: https://andimon.github.io/depwatch/**
 
 ## Features
 
 - Reads projects in several languages ([see the list](https://andimon.github.io/depwatch/#ecosystems)), up to three folders deep, with exact versions from their lockfiles.
+- Reports the version of each language too, and whether it is still supported, however it was installed.
 - Asks each language's public registry for the latest versions.
 - Checks once, or keeps checking after every interval.
 - Reports in Markdown or JSON, on screen and to a file.
-- Only reads project files, never runs them, and has no third-party dependencies.
+- Only reads project files, never runs them (it may ask your installed languages for their version), and has no third-party dependencies.
 
 ## Getting started
 

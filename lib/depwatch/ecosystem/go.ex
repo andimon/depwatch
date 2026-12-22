@@ -1,9 +1,13 @@
 defmodule Depwatch.Ecosystem.Go do
   @moduledoc "Reads the direct requirements of `go.mod`."
-  alias Depwatch.Dependency
+  @behaviour Depwatch.Ecosystem
 
+  alias Depwatch.{Dependency, Language}
+
+  @impl true
   def manifest, do: "go.mod"
 
+  @impl true
   def dependencies(dir) do
     source = dir |> Path.join(manifest()) |> File.read!()
 
@@ -13,6 +17,28 @@ defmodule Depwatch.Ecosystem.Go do
     for [_, name, version, rest] <- Regex.scan(pattern, source),
         not String.contains?(rest, "// indirect") do
       %Dependency{name: name, source: :go, current: version, manifest: manifest()}
+    end
+  end
+
+  # `go 1.22` is the oldest version allowed, `toolchain go1.22.5` the one to use.
+  @impl true
+  def languages(dir) do
+    source = dir |> Path.join(manifest()) |> File.read!()
+
+    [
+      Language.find(dir, "go",
+        files: [{manifest(), &directive(&1, "toolchain")}],
+        tools: ["go", "golang"],
+        minimum: {manifest(), directive(source, "go")},
+        commands: [{"go", ["version"]}]
+      )
+    ]
+  end
+
+  defp directive(source, name) do
+    case Regex.run(~r/^#{name}\s+(\S+)/m, source) do
+      [_, value] -> value
+      nil -> nil
     end
   end
 end

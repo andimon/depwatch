@@ -120,6 +120,31 @@ defmodule Depwatch.Site do
     ]
   end
 
+  defp language_rows do
+    rows = [
+      {"Elixir", [], "elixir", [{"elixir", "mix.exs"}]},
+      {"Erlang/OTP", [], "erl", []},
+      {"Node.js", ~w(.nvmrc .node-version), "node", [{"engines", "package.json"}]},
+      {"Python", ~w(.python-version), "python3", [{"requires-python", "pyproject.toml"}]},
+      {"Rust", ~w(rust-toolchain.toml), "rustc", [{"rust-version", "Cargo.toml"}]},
+      {"Go", [{"toolchain", "go.mod"}], "go", [{"go", "go.mod"}]}
+    ]
+
+    places = fn
+      [] ->
+        "-"
+
+      list ->
+        Enum.map_join(list, ", ", fn
+          {key, file} -> "<code>#{key}</code> in <code>#{file}</code>"
+          file -> "<code>#{file}</code>"
+        end)
+    end
+
+    for {name, exact, program, minimum} <- rows,
+        do: [name, places.(exact), "<code>#{program}</code>", places.(minimum)]
+  end
+
   # The list of ecosystems: a row for every example above.
   defp overview do
     about = %{
@@ -142,10 +167,14 @@ defmodule Depwatch.Site do
   @php_module ~S'''
   defmodule Depwatch.Ecosystem.Php do
     @moduledoc "Reads `composer.json`, with exact versions from `composer.lock`."
-    alias Depwatch.Dependency
+    @behaviour Depwatch.Ecosystem
 
+    alias Depwatch.{Dependency, Language}
+
+    @impl true
     def manifest, do: "composer.json"
 
+    @impl true
     def dependencies(dir) do
       package = dir |> Path.join(manifest()) |> File.read!() |> JSON.decode!()
       lock = read_lock(Path.join(dir, "composer.lock"))
@@ -161,6 +190,19 @@ defmodule Depwatch.Site do
           manifest: manifest()
         }
       end
+    end
+
+    @impl true
+    def languages(dir) do
+      package = dir |> Path.join(manifest()) |> File.read!() |> JSON.decode!()
+
+      [
+        Language.find(dir, "php",
+          files: [".php-version"],
+          minimum: {manifest(), package["require"]["php"]},
+          commands: [{"php", ["--version"]}]
+        )
+      ]
     end
 
     defp read_lock(path) do
@@ -210,11 +252,20 @@ defmodule Depwatch.Site do
      """}
   ]
 
+  # Fails the build when the example does not have the whole behaviour.
   defp php_rows do
     [{module, _}] = Code.compile_string(@php_module)
 
-    for d <- in_project(@php_files, &module.dependencies/1),
-        do: ["<code>#{esc(d.name)}</code>", esc(d.current), esc(d.manifest)]
+    for {name, arity} <- Depwatch.Ecosystem.behaviour_info(:callbacks),
+        do: true = function_exported?(module, name, arity)
+
+    {languages, dependencies} =
+      in_project(@php_files, &{module.languages(&1), module.dependencies(&1)})
+
+    [%{current: "8.2", basis: :minimum}] = languages
+
+    for d <- languages ++ dependencies,
+        do: ["<code>#{esc(d.name)}</code>", esc(d.current), esc(Path.basename(d.manifest))]
   end
 
   # Fails the build when the registry example stops working.
@@ -242,6 +293,20 @@ defmodule Depwatch.Site do
   defp latest(:npm, "express"), do: {:ok, "5.1.0"}
   defp latest(:npm, "typescript"), do: {:error, "HTTP 503"}
 
+  # Stands in for endoflife.date, with made-up releases: {line, latest, end of support, ended?}.
+  defp releases(name) do
+    lines = %{
+      "elixir" => [{"1.20", "1.20.5", nil, false}, {"1.18", "1.18.6", nil, false}],
+      "erlang" => [{"29", "29.2.1", nil, false}, {"27", "27.3.4", "2027-05-20", false}],
+      "nodejs" => [{"26", "26.15.1", nil, false}, {"18", "18.20.8", "2025-04-30", true}]
+    }
+
+    {:ok,
+     for {line, latest, day, ended} <- Map.fetch!(lines, name) do
+       %{"name" => line, "latest" => %{"name" => latest}, "eolFrom" => day, "isEol" => ended}
+     end}
+  end
+
   # Writes the files to a temporary folder, for `fun` to read.
   defp in_project(files, fun) do
     dir = Path.join(System.tmp_dir!(), "depwatch-site-#{System.unique_integer([:positive])}")
@@ -264,10 +329,17 @@ defmodule Depwatch.Site do
   defp report(format) do
     [{_, _, _, elixir}, {_, _, _, node} | _] = examples()
     files = elixir ++ for {name, content} <- node, do: {"assets/" <> name, content}
-    dependencies = in_project(files, &Depwatch.check(&1, fn s, n -> latest(s, n) end))
+    files = files ++ [{".tool-versions", "elixir 1.18.1-otp-27\nerlang 27.3.4\n"}]
+    files = files ++ [{"assets/.nvmrc", "18.20.0\n"}]
+
+    {languages, dependencies} =
+      in_project(files, fn dir ->
+        {Depwatch.check_languages(dir, &releases/1, fn _ -> nil end),
+         Depwatch.check(dir, fn s, n -> latest(s, n) end)}
+      end)
 
     # A fixed time, so the page only changes when depwatch does.
-    [{"/home/me/code/shop", dependencies}]
+    [{"/home/me/code/shop", languages, dependencies}]
     |> Report.render(format)
     |> String.replace(~r/\d{4}-\d\d-\d\dT[\d:]+Z/, "2026-01-05T08:00:00Z")
   end
@@ -331,28 +403,35 @@ defmodule Depwatch.Site do
     """
   end
 
-  # The Markdown report's table as HTML.
+  # The Markdown report's tables as HTML.
   defp rendered(markdown) do
-    [head, _rule | rows] =
-      for "|" <> _ = line <- String.split(markdown, "\n") do
-        line
-        |> String.trim("|")
-        |> String.split("|")
-        |> Enum.map(&(&1 |> String.trim() |> esc()))
-      end
+    for "|" <> _ = block <- String.split(markdown, "\n\n"), into: "" do
+      [head, _rule | rows] =
+        for line <- String.split(block, "\n", trim: true) do
+          line
+          |> String.trim("|")
+          |> String.split("|")
+          |> Enum.map(&(&1 |> String.trim() |> esc()))
+        end
 
-    table(head, rows)
+      table(head, rows)
+    end
   end
 
-  # The JSON report's first dependency, indented, with its keys in a fixed order.
+  # The JSON report's first language and first dependency, indented, with keys in a fixed order.
   defp json_example do
     %{"checked_at" => time, "projects" => [project]} = JSON.decode!(report(:json))
+    language = Enum.find(project["languages"], &(&1["name"] == "elixir"))
     dependency = Enum.find(project["dependencies"], &(&1["name"] == "jason"))
 
-    fields =
-      Enum.map_join(~w(name source current latest manifest status error), ",\n", fn key ->
-        ~s(          "#{key}": #{JSON.encode!(Map.fetch!(dependency, key))})
-      end)
+    language_keys =
+      ~w(name current basis manifest latest latest_supported supported support_ends status error)
+
+    dependency_keys = ~w(name source current latest manifest status error)
+
+    # A key that is not shown here would be a mistake in the guide.
+    [] = Map.keys(language) -- language_keys
+    [] = Map.keys(dependency) -- dependency_keys
 
     """
     {
@@ -360,15 +439,26 @@ defmodule Depwatch.Site do
       "projects": [
         {
           "project": #{JSON.encode!(project["project"])},
+          "languages": [
+            {
+    #{json_fields(language, language_keys)}
+            }
+          ],
           "dependencies": [
             {
-    #{fields}
+    #{json_fields(dependency, dependency_keys)}
             }
           ]
         }
       ]
     }
     """
+  end
+
+  defp json_fields(map, keys) do
+    Enum.map_join(keys, ",\n", fn key ->
+      ~s(          "#{key}": #{JSON.encode!(Map.fetch!(map, key))})
+    end)
   end
 
   # ------------------------------------------------------------------ page
@@ -389,7 +479,7 @@ defmodule Depwatch.Site do
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>depwatch - report outdated dependencies</title>
-      <meta name="description" content="depwatch lists the direct dependencies of your projects and says which are outdated, once or on a schedule.">
+      <meta name="description" content="depwatch lists the languages and direct dependencies of your projects and says which are outdated, once or on a schedule.">
       <link rel="stylesheet" href="#{@style}">
     </head>
     <body class="wiki">
@@ -402,8 +492,8 @@ defmodule Depwatch.Site do
       <li><a href="https://wiki.archlinux.org/title/Systemd/User">systemd user services</a></li>
       <li><a href="https://semver.org">Semantic Versioning</a></li>
     </ul></div>
-    <p><strong>depwatch</strong> is a command that lists the direct dependencies of your projects and says which are outdated, once or on a schedule. It reads projects written in several languages (<a href="#ecosystems">see the list</a>) and writes one report for all of them, in Markdown or JSON. Is yours missing? <a href="#contributing">Contribute support for it</a>.</p>
-    <p>Project files are only read, never run or changed, so it is safe to point it at code you do not trust. It has no third-party dependencies of its own.</p>
+    <p><strong>depwatch</strong> is a command that lists the languages and direct dependencies of your projects and says which are outdated, once or on a schedule. It reads projects written in several languages (<a href="#ecosystems">see the list</a>) and writes one report for all of them, in Markdown or JSON. Is yours missing? <a href="#contributing">Contribute support for it</a>.</p>
+    <p>Project files are only read, never run or changed, so it is safe to point it at code you do not trust. The only programs it may run are your own installed languages, to <a href="#languages">ask their version</a>. It has no third-party dependencies of its own.</p>
 
     <div class="toc"><strong>Contents</strong><ol>
       <li><a href="#installation"><span class="num">1</span> Installation</a></li>
@@ -415,19 +505,20 @@ defmodule Depwatch.Site do
       <li><a href="#ecosystems"><span class="num">3</span> Ecosystems</a><ol>
     #{toc_ecosystems}
       </ol></li>
-      <li><a href="#report"><span class="num">4</span> Report</a><ol>
-        <li><a href="#markdown"><span class="num">4.1</span> Markdown</a></li>
-        <li><a href="#statuses"><span class="num">4.2</span> Statuses</a></li>
-        <li><a href="#json"><span class="num">4.3</span> JSON</a></li></ol></li>
-      <li><a href="#background"><span class="num">5</span> Running in the background</a></li>
-      <li><a href="#limits"><span class="num">6</span> Limits</a></li>
-      <li><a href="#development"><span class="num">7</span> Development</a></li>
-      <li><a href="#contributing"><span class="num">8</span> Contributing</a><ol>
-        <li><a href="#new-module"><span class="num">8.1</span> Read the project</a></li>
-        <li><a href="#new-registry"><span class="num">8.2</span> Ask the registry</a></li>
-        <li><a href="#new-finish"><span class="num">8.3</span> Test and document it</a></li></ol></li>
-      <li><a href="#troubleshooting"><span class="num">9</span> Troubleshooting</a></li>
-      <li><a href="#see-also"><span class="num">10</span> See also</a></li>
+      <li><a href="#languages"><span class="num">4</span> Language versions</a></li>
+      <li><a href="#report"><span class="num">5</span> Report</a><ol>
+        <li><a href="#markdown"><span class="num">5.1</span> Markdown</a></li>
+        <li><a href="#statuses"><span class="num">5.2</span> Statuses</a></li>
+        <li><a href="#json"><span class="num">5.3</span> JSON</a></li></ol></li>
+      <li><a href="#background"><span class="num">6</span> Running in the background</a></li>
+      <li><a href="#limits"><span class="num">7</span> Limits</a></li>
+      <li><a href="#development"><span class="num">8</span> Development</a></li>
+      <li><a href="#contributing"><span class="num">9</span> Contributing</a><ol>
+        <li><a href="#new-module"><span class="num">9.1</span> Read the project</a></li>
+        <li><a href="#new-registry"><span class="num">9.2</span> Ask the registry</a></li>
+        <li><a href="#new-finish"><span class="num">9.3</span> Test and document it</a></li></ol></li>
+      <li><a href="#troubleshooting"><span class="num">10</span> Troubleshooting</a></li>
+      <li><a href="#see-also"><span class="num">11</span> See also</a></li>
     </ol></div>
 
     <h2 id="installation"><span class="num">1</span> Installation</h2>
@@ -463,85 +554,101 @@ defmodule Depwatch.Site do
     <p>Each example below shows a project's files and what depwatch itself reads from them. The exact version comes from the lockfile; without one, it is the version written in the manifest.</p>
     #{Enum.map_join(examples, "\n", fn {e, n} -> example(e, n) end)}
 
-    <h2 id="report"><span class="num">4</span> Report</h2>
+    <h2 id="languages"><span class="num">4</span> Language versions</h2>
+    <p>For every kind of project above, depwatch also reports the version of the language itself, and whether that version still gets fixes. The latest versions and support dates come from <a href="https://endoflife.date">endoflife.date</a>, which is only sent the name of the language.</p>
+    <p>No version manager is needed: it does not matter how a language was installed. depwatch uses the first of these it finds:</p>
+    <ol>
+      <li>The <strong>exact</strong> version named in the project's files, or in those of a folder above it.</li>
+      <li>The version <strong>installed</strong> on the machine that runs depwatch, shown as <em>installed here</em>. The project may run on another one elsewhere, such as on a server.</li>
+      <li>The <strong>minimum</strong> version the project allows, shown as <em>minimum version</em>.</li>
+    </ol>
+    #{table(["Language", "Exact version", "Installed version", "Minimum version"], language_rows())}
+    <p>An exact version is also read from a <code>.tool-versions</code> file, if the project has one, for every language in the table. The nearest file wins; files in your home folder are not read, since they hold your own defaults. A name without a number, such as <code>lts/*</code> or <code>stable</code>, does not say which version it is, so the installed one is used.</p>
+    #{note("Note", "depwatch asks the installed programs from the root folder of the machine, never from the project's. Some of them would otherwise let the project choose what is run or downloaded.")}
+
+    <h2 id="report"><span class="num">5</span> Report</h2>
     <p>The report below is for the Elixir example above with the Node.js one in its <code>assets/</code> folder. The latest versions in it are made up.</p>
-    <h3 id="markdown"><span class="num">4.1</span> Markdown</h3>
-    <p>Every project gets a heading, a count and a table, with the outdated dependencies first:</p>
+    <h3 id="markdown"><span class="num">5.1</span> Markdown</h3>
+    <p>Every project gets a table of its languages, a count, and a table of its dependencies with the outdated ones first:</p>
     #{code(markdown)}
-    <p>Where Markdown is rendered, the table looks like this:</p>
+    <p>Where Markdown is rendered, the tables look like this:</p>
     #{rendered(markdown)}
 
-    <h3 id="statuses"><span class="num">4.2</span> Statuses</h3>
-    #{table(["Markdown", "JSON", "Meaning"], [["major update", "<code>major</code>", "The first number of the version changed: expect breaking changes"], ["minor update", "<code>minor</code>", "The second number changed"], ["patch update", "<code>patch</code>", "A later number changed, or a pre-release became final"], ["up to date", "<code>current</code>", "The current version is the latest one, or newer"], ["cannot compare", "<code>unknown</code>", "No version is known, such as <code>*</code> without a lockfile, or it does not start with a number"], ["check failed: <em>reason</em>", "<code>error</code>", "The registry gave no answer; <code>error</code> holds the reason"]])}
+    <h3 id="statuses"><span class="num">5.2</span> Statuses</h3>
+    #{table(["Markdown", "JSON", "Meaning"], [["major update", "<code>major</code>", "The first number of the version changed: expect breaking changes"], ["minor update", "<code>minor</code>", "The second number changed"], ["patch update", "<code>patch</code>", "A later number changed, or a pre-release became final"], ["up to date", "<code>current</code>", "The current version is the latest one, or newer"], ["cannot compare", "<code>unknown</code>", "No version is known, such as <code>*</code> without a lockfile, or it does not start with a number"], ["minimum version", "see <code>basis</code>", "Languages only: the oldest version the project allows, so being older than the latest is not a problem in itself"], ["check failed: <em>reason</em>", "<code>error</code>", "The registry gave no answer; <code>error</code> holds the reason"]])}
 
-    <h3 id="json"><span class="num">4.3</span> JSON</h3>
-    <p>With <code>--format json</code> the same report is one line of JSON. Here it is indented, with the first dependency only:</p>
+    <h3 id="json"><span class="num">5.3</span> JSON</h3>
+    <p>With <code>--format json</code> the same report is one line of JSON. Here it is indented, with one language and one dependency only:</p>
     #{code(json_example())}
-    <p><code>source</code> is the registry asked: <code>hex</code>, <code>npm</code>, <code>pypi</code>, <code>crates</code>, <code>go</code>, <code>github</code>, or <code>git</code> for other git hosts. For example, to fail when there is a major update, with <a href="https://jqlang.org">jq</a>:</p>
+    <p>For a language, <code>basis</code> says where its version comes from: <code>exact</code>, <code>installed</code> or <code>minimum</code>, as in <a href="#languages">Language versions</a>. <code>latest_supported</code> is the newest fix for the version line in use. For a dependency, <code>source</code> is the registry asked: <code>hex</code>, <code>npm</code>, <code>pypi</code>, <code>crates</code>, <code>go</code>, <code>github</code>, or <code>git</code> for other git hosts. For example, to fail when there is a major update, with <a href="https://jqlang.org">jq</a>:</p>
     #{code(~S"""
     $ depwatch check --format json ~/code/app |
         jq -e '[.projects[].dependencies[] | select(.status == "major")] | length == 0'
     """)}
 
-    <h2 id="background"><span class="num">5</span> Running in the background</h2>
+    <h2 id="background"><span class="num">6</span> Running in the background</h2>
     <p><a href="#{@repo}/blob/main/contrib/depwatch.service"><code>contrib/depwatch.service</code></a> is a systemd user service that keeps <code>watch</code> running. Edit the project paths in it, and the Erlang version if you use asdf, then:</p>
     #{code("$ mkdir -p ~/.config/systemd/user ~/.local/state/depwatch\n$ cp contrib/depwatch.service ~/.config/systemd/user/\n$ systemctl --user enable --now depwatch")}
     <p>The report is written to <code>~/.local/state/depwatch/report.md</code>. To see what the service is doing:</p>
     #{code("$ systemctl --user status depwatch\n$ journalctl --user -u depwatch")}
     #{note("Tip", "A user service starts when you log in and stops when you log out. To keep it running without a login, such as on a server, run <code>loginctl enable-linger</code>.")}
 
-    <h2 id="limits"><span class="num">6</span> Limits</h2>
+    <h2 id="limits"><span class="num">7</span> Limits</h2>
     <ul>
+      <li>Language versions are read from the files <a href="#languages">listed above</a>, not from Dockerfiles or CI settings.</li>
       <li>Only direct dependencies are listed, not the dependencies of dependencies.</li>
       <li>Private registries are not supported.</li>
       <li>Security advisories are not checked: up to date does not mean free of known vulnerabilities.</li>
       <li>depwatch only reports. It never changes a project.</li>
     </ul>
 
-    <h2 id="development"><span class="num">7</span> Development</h2>
+    <h2 id="development"><span class="num">8</span> Development</h2>
     #{code("$ git clone #{@repo}.git\n$ cd depwatch\n$ mix format --check-formatted\n$ mix compile --warnings-as-errors\n$ mix test\n$ mix run site/build.exs   # rebuilds this page in docs/")}
 
-    <h2 id="contributing"><span class="num">8</span> Contributing</h2>
+    <h2 id="contributing"><span class="num">9</span> Contributing</h2>
     <p>Fixes and support for more kinds of project are welcome, as a pull request on <a href="#{@repo}">GitHub</a>. For a problem or an idea, open an <a href="#{@repo}/issues">issue</a>.</p>
-    <p>Supporting another kind of project takes two things: a module that reads its files, and a function that asks its registry for the latest version. The report, the schedule and the version comparison then work without changes. The example below adds PHP, which depwatch does not support yet.</p>
+    <p>Supporting another kind of project takes two things: a module with the <code>Depwatch.Ecosystem</code> behaviour, which reads its files, and a function that asks its registry for the latest version. The report, the schedule and the version comparison then work without changes. The example below adds PHP, which depwatch does not support yet.</p>
     #{note("Warning", "Project files are untrusted input. Parse them as text or data: never run or evaluate them, and never turn their contents into atoms.")}
 
-    <h3 id="new-module"><span class="num">8.1</span> Read the project</h3>
-    <p>Add a module in <a href="#{@repo}/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with two functions:</p>
+    <h3 id="new-module"><span class="num">9.1</span> Read the project</h3>
+    <p>Add a module in <a href="#{@repo}/tree/main/lib/depwatch/ecosystem"><code>lib/depwatch/ecosystem/</code></a> with the <a href="#{@repo}/blob/main/lib/depwatch/ecosystem.ex"><code>Depwatch.Ecosystem</code></a> behaviour. It has three functions, and the compiler warns when one is missing:</p>
     <ul>
       <li><code>manifest/0</code> returns the name of the file that marks such a project, or a list of names.</li>
       <li><code>dependencies/1</code> gets a folder that has that file, and returns a <code>Depwatch.Dependency</code> for each direct dependency, with its <code>name</code>, <code>source</code>, <code>current</code> version and <code>manifest</code>. Leave out what the registry cannot answer for, such as local paths. Take the exact version from the lockfile if there is one; <code>nil</code> means it is not known.</li>
+      <li><code>languages/1</code> gets the same folder and returns the languages the project is written in. <code>Depwatch.Language.find/3</code> does the work: give it the name on <a href="https://endoflife.date">endoflife.date</a>, any version files, the minimum version and the command that prints the installed one.</li>
     </ul>
     #{file("lib/depwatch/ecosystem/php.ex", @php_module)}
     <p>Then add the module to <code>@ecosystems</code> in <a href="#{@repo}/blob/main/lib/depwatch.ex"><code>lib/depwatch.ex</code></a>. If its tools download packages into the project folder, add that folder to <code>@skip</code> there too. For this project:</p>
     #{Enum.map_join(@php_files, "\n", fn {name, content} -> file(name, content) end)}
     <p>the module reads:</p>
-    #{table(["Dependency", "Current", "Declared in"], php_rows())}
+    #{table(["Dependency", "Current", "Found in"], php_rows())}
 
-    <h3 id="new-registry"><span class="num">8.2</span> Ask the registry</h3>
+    <h3 id="new-registry"><span class="num">9.2</span> Ask the registry</h3>
     <p>Add a <code>latest/3</code> clause for the new <code>source</code> to <a href="#{@repo}/blob/main/lib/depwatch/registry.ex"><code>lib/depwatch/registry.ex</code></a>, next to the others. <code>get</code> fetches an address and decodes its JSON; <code>found/1</code> handles a missing version. Return the latest <em>stable</em> version:</p>
     #{file("lib/depwatch/registry.ex", @php_registry)}
     <p>If the registry is one depwatch already asks, use its <code>source</code> and skip this step.</p>
 
-    <h3 id="new-finish"><span class="num">8.3</span> Test and document it</h3>
+    <h3 id="new-finish"><span class="num">9.3</span> Test and document it</h3>
     <ol>
       <li>Add a test to <a href="#{@repo}/blob/main/test/depwatch_test.exs"><code>test/depwatch_test.exs</code></a> that writes a small project and checks what is read from it, like the ones there. Tests do not go online.</li>
       <li>Try it on a real project: <code>mix escript.build &amp;&amp; ./depwatch check ~/code/app</code>.</li>
-      <li>Add an example to <code>examples</code> and a row to <code>overview</code> in <a href="#{@repo}/blob/main/site/build.exs"><code>site/build.exs</code></a>, and run it to rebuild this page.</li>
+      <li>Add an example to <code>examples</code> and rows to <code>overview</code> and <code>language_rows</code> in <a href="#{@repo}/blob/main/site/build.exs"><code>site/build.exs</code></a>, and run it to rebuild this page.</li>
       <li>Run the checks under <a href="#development">Development</a> and open a pull request.</li>
     </ol>
 
-    <h2 id="troubleshooting"><span class="num">9</span> Troubleshooting</h2>
-    <h3 id="http-403"><span class="num">9.1</span> check failed: HTTP 403 or HTTP 429</h3>
+    <h2 id="troubleshooting"><span class="num">10</span> Troubleshooting</h2>
+    <h3 id="http-403"><span class="num">10.1</span> check failed: HTTP 403 or HTTP 429</h3>
     <p>For a dependency from GitHub, this is usually the limit on anonymous requests. Set a <a href="#github-token">GitHub token</a>.</p>
-    <h3 id="http-404"><span class="num">9.2</span> check failed: HTTP 404</h3>
+    <h3 id="http-404"><span class="num">10.2</span> check failed: HTTP 404</h3>
     <p>The registry does not know the package: it is private, or its name is wrong. For a dependency from GitHub, the repository may be private or have tags but no releases.</p>
-    <h3 id="http-301"><span class="num">9.3</span> check failed: HTTP 301</h3>
+    <h3 id="wrong-version"><span class="num">10.3</span> A language shows the wrong version</h3>
+    <p>If it says <em>installed here</em>, the project does not name its version: add one of the files under <a href="#languages">Language versions</a>. A systemd service may also find another installation than your terminal does, because it has its own <code>PATH</code>.</p>
+    <h3 id="http-301"><span class="num">10.4</span> check failed: HTTP 301</h3>
     <p>The package or repository was renamed. depwatch does not follow redirects: use the new name in the manifest.</p>
-    <h3 id="could-not-read"><span class="num">9.4</span> could not read a folder</h3>
+    <h3 id="could-not-read"><span class="num">10.5</span> could not read a folder</h3>
     <p>A manifest or lockfile in that folder is not valid. The message goes to standard error, and the rest of the report is not affected.</p>
 
-    <h2 id="see-also"><span class="num">10</span> See also</h2>
+    <h2 id="see-also"><span class="num">11</span> See also</h2>
     <ul>
       <li><a href="#{@repo}">Source code</a> on GitHub</li>
       <li><a href="https://hexdocs.pm/hex/Mix.Tasks.Hex.Outdated.html">mix hex.outdated</a> and <a href="https://docs.npmjs.com/cli/commands/npm-outdated">npm outdated</a>, the package managers' own checks</li>

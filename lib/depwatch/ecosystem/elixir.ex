@@ -3,10 +3,14 @@ defmodule Depwatch.Ecosystem.Elixir do
   Reads `mix.exs` and `mix.lock`. Both are parsed, never evaluated, so checking a
   project does not run its code.
   """
-  alias Depwatch.Dependency
+  @behaviour Depwatch.Ecosystem
 
+  alias Depwatch.{Dependency, Language}
+
+  @impl true
   def manifest, do: "mix.exs"
 
+  @impl true
   def dependencies(dir) do
     lock = read_lock(Path.join(dir, "mix.lock"))
 
@@ -18,6 +22,36 @@ defmodule Depwatch.Ecosystem.Elixir do
     |> Enum.map(&dependency(&1, lock))
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq_by(& &1.name)
+  end
+
+  # The full version of Erlang/OTP is only in a file of its installation.
+  @otp_version ~S"""
+  {ok, V} = file:read_file(filename:join([code:root_dir(), "releases",
+    erlang:system_info(otp_release), "OTP_VERSION"])), io:put_chars(V), halt().
+  """
+
+  @impl true
+  def languages(dir) do
+    requirement = dir |> Path.join(manifest()) |> File.read!() |> parse!() |> requirement()
+
+    [
+      Language.find(dir, "elixir",
+        minimum: {manifest(), requirement},
+        commands: [{"elixir", ["-e", "IO.puts(System.version())"]}]
+      ),
+      Language.find(dir, "erlang", commands: [{"erl", ["-noshell", "-eval", @otp_version]}])
+    ]
+  end
+
+  # `elixir: "~> 1.18"` in `def project`.
+  defp requirement(ast) do
+    {_, found} =
+      Macro.prewalk(ast, nil, fn
+        {{:atom, "elixir"}, value} = node, nil when is_binary(value) -> {node, value}
+        node, acc -> {node, acc}
+      end)
+
+    found
   end
 
   # Atoms stay as strings, so untrusted files cannot fill the atom table.

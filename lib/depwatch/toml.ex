@@ -16,6 +16,16 @@ defmodule Depwatch.Toml do
     end
   end
 
+  @doc "The text of `key = \"text\"` in a section of `entries/1`, or `nil`."
+  def string(entries, section, key) do
+    with {_, _, value} <- Enum.find(entries, &match?({^section, ^key, _}, &1)),
+         [_, text] <- Regex.run(~r/^["']([^"']*)["']/, value) do
+      text
+    else
+      _ -> nil
+    end
+  end
+
   @doc "`[{section, key, value}]` for every `key = value` line."
   def entries(source) do
     source

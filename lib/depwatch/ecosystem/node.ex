@@ -1,9 +1,13 @@
 defmodule Depwatch.Ecosystem.Node do
   @moduledoc "Reads `package.json`, with exact versions from `package-lock.json`."
-  alias Depwatch.Dependency
+  @behaviour Depwatch.Ecosystem
 
+  alias Depwatch.{Dependency, Language}
+
+  @impl true
   def manifest, do: "package.json"
 
+  @impl true
   def dependencies(dir) do
     package = dir |> Path.join(manifest()) |> File.read!() |> JSON.decode!()
     lock = read_lock(Path.join(dir, "package-lock.json"))
@@ -19,6 +23,20 @@ defmodule Depwatch.Ecosystem.Node do
         manifest: manifest()
       }
     end
+  end
+
+  @impl true
+  def languages(dir) do
+    package = dir |> Path.join(manifest()) |> File.read!() |> JSON.decode!()
+
+    [
+      Language.find(dir, "nodejs",
+        files: [".nvmrc", ".node-version"],
+        tools: ["nodejs", "node"],
+        minimum: {manifest(), package["engines"]["node"]},
+        commands: [{"node", ["--version"]}]
+      )
+    ]
   end
 
   defp read_lock(path) do
